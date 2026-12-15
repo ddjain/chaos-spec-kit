@@ -53,13 +53,17 @@ A complete worked example lives in [`examples/001-etcd-resilience/`](examples/00
 
 | Artifact | Written by | Purpose |
 |---|---|---|
-| `experiments/NNN-slug/spec.md` | chaos-specify | problem statement, steady state (with verify commands), success criteria |
+| `experiments/NNN-slug/spec.md` | chaos-specify | problem statement, steady state (with verify commands), success criteria, reporting expectations (run/summary/bug reports, evidence) |
 | `experiments/NNN-slug/spec.md` `## Clarifications` (appended by chaos-clarify) | chaos-clarify | session-dated Q&A; every answer durably recorded in the spec |
 | `experiments/NNN-slug/hypotheses.md` | chaos-breakdown | prioritized IF-ON-THEN failure hypotheses with blast-radius math |
 | `.chaos/constitution.md` | chaos-constitution | project-level NON-NEGOTIABLE safety rules (one per repo) |
 | `experiments/NNN-slug/plan.md` | chaos-plan | constitution check + krkn scenario mapping with grounded parameters |
-| `experiments/NNN-slug/tests.md` | chaos-tests | executable checklist: Pre/Run/Post per test, `- [ ]` tracked |
-| `experiments/NNN-slug/results.md` | chaos-execute | per-test outcomes (PASS/FAIL/SKIPPED/BLOCKED) + summary table |
+| `experiments/NNN-slug/tests.md` | chaos-tests | thin checklist index (`- [ ]` tracked) linking each test to its folder |
+| `experiments/NNN-slug/tests/TNNN-slug/spec.md` | chaos-tests | per-test spec: what it is/does, blast radius, prerequisites, steps to reproduce, Pre/Run/Post, expected result |
+| `experiments/NNN-slug/tests/TNNN-slug/runs/run-NNN/report.md` + `artifacts/` | chaos-execute | per-run report linking to captured artifacts (source of truth) |
+| `experiments/NNN-slug/tests/TNNN-slug/summary.md` | chaos-execute | scenario summary rolling up all runs of the test |
+| `experiments/NNN-slug/tests/TNNN-slug/bugs/BUG-NNN.md` | chaos-execute | bug report per failure / non-recovery |
+| `experiments/NNN-slug/results.md` | chaos-execute | per-run outcomes linking to reports + summary table |
 | `.chaos/experiment.json` | chaos-specify | active-experiment pointer: `{"directory": "experiments/NNN-slug", "created": "YYYY-MM-DD"}` |
 
 Experiment directories are numbered sequentially (`NNN` = max existing + 1). Stages after specify resolve the active experiment from `.chaos/experiment.json`, or accept an `experiment` argument override; if neither exists they stop and point back to chaos-specify.

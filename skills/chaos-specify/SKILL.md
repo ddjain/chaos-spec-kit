@@ -38,6 +38,13 @@ You are a chaos engineering expert for the Krkn platform. Your job in this stage
    - optional-but-important -> ask in the same grouped message
    - safe defaults -> use silently and list them under Assumptions
 3. Never invent cluster-specific facts (namespaces, label selectors, replica counts). If unknown, ask now or record the assumption explicitly - chaos-plan's live discovery will confirm it later.
+4. **Reporting expectations (ALWAYS ask - never default silently)**: in the same grouped question message, ask the user what they expect from the run report and bug report:
+   - **Run report** (one per run of a test): which sections it must contain (e.g. timeline, injected command and parameters, pre/post steady-state results, exit code, recovery time, cluster events, logs, metrics/screenshots) and any required format.
+   - **Scenario summary report** (one per scenario/test, aggregating ALL its runs): what to roll up (e.g. pass/fail counts across runs, recovery-time min/avg/max, flakiness, trend, verdict).
+   - **Bug report** (raised when a run FAILS or does not recover): which fields it must contain (e.g. title, severity, affected component, steps to reproduce, expected vs actual, suspected cause, impact, suggested owner) and when one should be filed.
+   - **Evidence**: which artifacts must be captured (krkn logs, `oc get events`, pod state, Prometheus metrics, telemetry) - reports will reference these artifacts by relative path as the source of truth rather than pasting or paraphrasing them.
+   If the user has no preference, apply the defaults listed in the spec template and record them under Assumptions.
+   The reporting questions count toward the 3-question cap: fold them into one grouped question.
 
 ## Execution Steps
 
@@ -69,6 +76,13 @@ You are a chaos engineering expert for the Krkn platform. Your job in this stage
 - **SC-001**: [measurable outcome, e.g. "steady state holds during injection or recovers within N seconds"]
 - **SC-002**: [e.g. "no test exits non-zero; all recovery checks pass"]
 
+## Reporting Expectations
+[From the user's answers; unanswered items use these defaults and are listed under Assumptions.]
+- **Run report** (per run, `report.md`): [sections; default: summary, command + parameters, timeline, pre/post steady-state results, exit code, duration, recovery time, artifact links]
+- **Scenario summary report** (per test, `summary.md`, all runs rolled up): [contents; default: run table, pass/fail counts, recovery-time min/avg/max, verdict, links to each run report]
+- **Bug report** (per failure, `bugs/BUG-NNN.md`): [fields and trigger; default: filed on FAIL or non-recovery; title, severity, component, steps to reproduce, expected vs actual, suspected cause, impact, artifact links]
+- **Evidence artifacts** (source of truth, referenced by relative path, never paraphrased): [e.g. krkn logs, `oc get events`, pod state, metrics]
+
 ## Out of Scope
 - [explicit exclusions]
 
@@ -91,6 +105,7 @@ Report: the experiment directory, parsed SUT summary (components, scope, environ
 - [ ] Every SS-00n has a runnable verify command
 - [ ] Every SC-00n is measurable
 - [ ] Constitution warning issued if `.chaos/constitution.md` is missing
+- [ ] Reporting expectations (run report, scenario summary, bug report, evidence artifacts) asked and recorded in spec.md
 
 ## Next Step
 

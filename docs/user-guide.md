@@ -205,8 +205,13 @@ experiments/001-etcd-resilience/
   spec.md                      # problem, steady state, success criteria
   hypotheses.md                # prioritized IF-ON-THEN hypotheses + rejections
   plan.md                      # constitution check + scenario mapping
-  tests.md                     # executable checklist (checkboxes)
-  results.md                   # per-test outcomes + summary (written at execute)
+  tests.md                     # checklist index linking each test folder
+  tests/T003-etcd-pod-loss/
+    spec.md                    # what/blast radius/prereqs/steps/expected result
+    runs/run-001/report.md     # per-run report (+ artifacts/ it links to)
+    summary.md                 # scenario summary across all runs
+    bugs/BUG-001.md            # bug report (only on failure)
+  results.md                   # per-run outcomes + summary (written at execute)
 ```
 
 Everything is plain markdown — reviewable in PRs, diffable across reruns, and safe to commit.
