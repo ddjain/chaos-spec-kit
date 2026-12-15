@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A terminal walkthrough of designing a vLLM resilience test with chaos-spec-kit.">
+<title>Design a chaos test · chaos-spec-kit</title>
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #fff;
+    --ink: #202020;
+    --muted: #5c5c5c;
+    --line: #e7e7e7;
+    --dark: #1e1e1e;
+    --dark-rule: #3c3c3c;
+    --accent: #ffb298;
+    --mono: "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: "Avenir Next", "Trebuchet MS", sans-serif;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; color: var(--ink); background: var(--paper); font: 500 15px/1.5 var(--sans); }
+  button { color: inherit; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .38; cursor: default; }
+  button:focus-visible, [tabindex]:focus-visible { outline: 2px solid #ad5c45; outline-offset: 3px; }
+  .wrap { width: min(1140px, calc(100% - 72px)); margin: clamp(30px, 8vh, 86px) auto 18px; }
+  .brand { display: flex; align-items: center; gap: 9px; margin: 0 0 9px; font: 700 13px/1.35 var(--mono); }
+  .brand-mark { background: var(--dark); color: var(--accent); display: grid; place-items: center; height: 24px; width: 27px; border-radius: 5px; }
+  h1 { margin: 0 0 clamp(18px, 3.2vh, 31px); font: 500 clamp(41px, 5.1vw, 68px)/1 var(--serif); letter-spacing: -.06em; }
+  .bench {
+    display: grid; grid-template-columns: minmax(0, 2.05fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: clamp(400px, 62vh, 610px); overflow: hidden;
+    border: 1px solid #dedede; border-radius: 9px; background: var(--paper);
+    box-shadow: 0 12px 35px -27px #0005;
+  }
+  .terminal, .right { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .terminal { grid-area: 1 / 1 / span 2 / 2; background: var(--dark); color: #ededed; }
+  .bar {
+    display: flex; align-items: center; justify-content: space-between;
+    min-height: 43px; padding: 0 16px; border-bottom: 1px solid var(--line);
+    color: var(--muted); font: 600 12px/1.2 var(--mono);
+  }
+  .terminal .bar { border-color: var(--dark-rule); color: #b0b0b0; }
+  .path { color: #ededed; }
+  .terminal-body { flex: 1; min-height: 0; overflow: auto; padding: clamp(18px, 2.7vw, 33px); scrollbar-width: thin; }
+  .launch { padding: 0 0 20px; margin-bottom: 21px; border-bottom: 1px solid var(--dark-rule); font: 14px/1.6 var(--mono); }
+  .launch-command { margin: 0 0 12px; color: #b0b0b0; }
+  .launch strong { display: block; color: var(--accent); font-size: 17px; }
+  .launch span { color: #c5c5c5; font-size: 12px; }
+  .log { display: grid; gap: 16px; }
+  .line { min-width: 0; font: 400 clamp(13px, 1.25vw, 16px)/1.55 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .line[data-kind="command"] { color: var(--accent); font-weight: 600; margin-top: 4px; }
+  .line[data-kind="command"]::before { content: "❯"; color: #e8e8e8; margin-right: 12px; }
+  .line[data-kind="input"] { color: #f0f0f0; padding-left: 25px; margin-top: -10px; }
+  .line[data-kind="activity"], .line[data-kind="write"], .line[data-kind="gate"] {
+    position: relative; padding-left: 25px; color: #cdcdcd;
+  }
+  .line[data-kind="activity"]::before, .line[data-kind="write"]::before, .line[data-kind="gate"]::before { position: absolute; left: 3px; }
+  .line[data-kind="activity"]::before { content: "·"; color: #aaa; font-weight: 700; }
+  .line[data-kind="write"]::before { content: "+"; color: var(--accent); font-weight: 700; }
+  .line[data-kind="gate"] { color: #f4d498; }
+  .line[data-kind="gate"]::before { content: "○"; }
+  .line.typing::after { content: " "; display: inline-block; width: .58em; height: 1em; vertical-align: -.12em; background: #efefef; }
+  .guide {
+    grid-area: 1 / 2; min-height: 187px; padding: 15px 16px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .guide dl { margin: 0; }
+  .guide dt { margin: 0; color: #835040; font: 600 11px/1.4 var(--mono); }
+  .guide dd { margin: 3px 0 11px; font-size: 13px; line-height: 1.42; }
+  .guide dd:last-child { margin-bottom: 0; }
+  .right { grid-area: 2 / 2; }
+  .tree { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
+  .tree ul { list-style: none; margin: 0; padding: 0; }
+  .tree ul ul { margin-left: 12px; padding-left: 5px; border-left: 1px solid var(--line); }
+  .tree-row {
+    display: flex; align-items: center; gap: 7px; width: 100%; min-height: 28px;
+    border: 1px solid transparent; border-radius: 4px; background: none; padding: 3px 5px;
+    text-align: left; font: 12px/1.35 var(--mono);
+  }
+  .tree-row:hover { background: #f6f6f6; }
+  .tree-row[data-active="true"], .tree-row[data-changed="true"] { background: #fff0e9; color: #653d30; }
+  .tree-row .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .tree-row .indicator { flex: 0 0 8px; color: #656565; text-align: center; }
+  .file-icon { width: 8px; height: 10px; border: 1px solid #888; border-radius: 2px; }
+  .folder-icon { width: 10px; height: 8px; border: 1px solid #888; border-radius: 2px; position: relative; }
+  .folder-icon::before { content: ""; width: 5px; height: 3px; position: absolute; left: -1px; top: -4px; border: 1px solid #888; border-bottom: 0; border-radius: 2px 2px 0 0; }
+  .tree-row .change { color: #86523d; font: 700 9px var(--mono); text-transform: uppercase; }
+  .preview { max-height: 45%; display: flex; min-height: 0; flex-direction: column; border-top: 1px solid var(--line); background: #fafafa; }
+  .preview .bar { min-height: 34px; gap: 5px; border: 0; overflow-wrap: anywhere; }
+  .preview button { border: 0; padding: 3px 5px; background: none; font-size: 16px; }
+  pre { margin: 0; padding: 1px 16px 12px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; font: 12px/1.5 var(--mono); }
+  .controls, .playback, .paging { display: flex; align-items: center; gap: 8px; }
+  .controls { justify-content: space-between; margin-top: 12px; }
+  .action { background: none; border: 1px solid var(--line); border-radius: 6px; min-height: 37px; padding: 6px 11px; white-space: nowrap; font-size: 13px; font-weight: 650; }
+  .action:hover:enabled { background: #f6f6f6; }
+  .action[aria-pressed="true"] { color: #683e30; border-color: #e5b9a8; background: #fff0e9; }
+  .position { min-width: 55px; text-align: center; font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .enter, .flash { animation: entered 210ms cubic-bezier(.23, 1, .32, 1) both; }
+  @keyframes entered { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+  @media (prefers-reduced-motion: reduce) { .enter, .flash { animation: none; } }
+  @media (min-width: 740px) and (max-height: 780px) {
+    .wrap { margin-top: 28px; }
+    .bench { height: max(350px, calc(100dvh - 222px)); }
+  }
+  @media (max-width: 739px) {
+    .wrap { width: calc(100% - 30px); margin-top: 25px; }
+    .bench { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
+    .tree-row .change { display: none; }
+    .guide { min-height: 218px; padding-inline: 12px; }
+  }
+  @media (max-width: 570px) {
+    .bench { display: flex; flex-direction: column; height: auto; }
+    .guide { min-height: 133px; padding: 10px 12px; }
+    .terminal { order: 1; height: 340px; }
+    .right { order: 2; min-height: 215px; max-height: 315px; }
+    .preview { max-height: 105px; }
+    .controls { position: sticky; bottom: 0; padding-block: 7px; background: var(--paper); }
+    .controls, .playback, .paging { gap: 4px; }
+    .action { padding-inline: 6px; font-size: 12px; }
+    .position { min-width: 41px; font-size: 11px; }
+    .bar { min-height: 35px; padding: 0 12px; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <p class="brand"><span class="brand-mark" aria-hidden="true">&gt;_</span>chaos-spec-kit</p>
+    <h1>Design a chaos test.</h1>
+  </header>
+  <section class="bench" aria-label="Chaos test design replay">
+    <section class="terminal" aria-label="Terminal">
+      <div class="bar"><span class="path">~/vllm</span><span>Replay</span></div>
+      <div class="terminal-body" id="terminal" tabindex="0" aria-label="Terminal transcript">
+        <div class="launch" id="launch">
+          <p class="launch-command">$ chaos-spec-kit</p>
+          <strong>chaos-spec-kit</strong>
+          <span>vLLM + llm-d resilience experiment</span>
+        </div>
+        <div class="log" id="log"></div>
+      </div>
+    </section>
+    <section class="guide" aria-label="Command guide">
+      <dl id="guide" hidden>
+        <dt>What it does</dt><dd id="guide-goal"></dd>
+        <dt>When to use it</dt><dd id="guide-use"></dd>
+      </dl>
+    </section>
+    <aside class="right" aria-label="Repository files">
+      <div class="bar">Files</div>
+      <div class="tree" id="tree"></div>
+      <section class="preview" id="file-preview" aria-label="File preview" hidden>
+        <div class="bar"><span id="preview-name"></span><button type="button" id="close-file" aria-label="Close file preview">×</button></div>
+        <pre id="preview" tabindex="0" aria-label="Selected file excerpt"></pre>
+      </section>
+    </aside>
+  </section>
+  <div class="controls" aria-label="Replay controls">
+    <div class="playback">
+      <button class="action" id="play" type="button" title="Play or pause (Space)">Pause</button>
+      <button class="action" id="loop" type="button" aria-pressed="false">Auto loop</button>
+    </div>
+    <div class="paging">
+      <button class="action" id="previous" type="button" aria-label="Previous step" title="Previous step (Left arrow)">← Back</button>
+      <span class="position" id="position"></span>
+      <button class="action" id="next" type="button" aria-label="Next step" title="Next step (Right arrow)">Next →</button>
+    </div>
+  </div>
+  <p class="sr-only" id="announcement" role="status"></p>
+</main>
+<script>
+"use strict";
+
+const experiment = "experiments/001-vllm-llmd-gpu-resilience";
+const constitution = ".chaos/constitution.md";
+const pointer = ".chaos/experiment.json";
+const spec = experiment + "/spec.md";
+const hypotheses = experiment + "/hypotheses.md";
+const plan = experiment + "/plan.md";
+const tests = experiment + "/tests.md";
+
+const command = (name, goal, use) => ({ kind: "command", text: "/chaos-" + name, goal, use });
+const scenes = [
+  [
+    command("constitution",
+      "Set the project’s blast radius, approval gates, and recovery rules.",
+      "At project setup or when the team needs to change what it can disrupt."),
+    { kind: "input", text: "Test vLLM and llm-d on staging. Keep each fault to one target and ask me before injecting it." },
+    { kind: "activity", text: "Checking the serving topology and defining the blast radius." },
+    { kind: "activity", text: "Require steady state before and after each fault. Wait for recovery before starting another test." },
+    { kind: "write", text: "Wrote .chaos/constitution.md", file: constitution, excerpt: ["# vLLM chaos constitution", "One target at a time in staging.", "Verify steady state before and after.", "Ask for explicit approval before disruption."] }
+  ],
+  [
+    command("specify",
+      "Turn a resilience question into an experiment with scope and measurable health checks.",
+      "When you know what you want to learn and need to define what healthy looks like."),
+    { kind: "input", text: "If one vLLM replica disappears, can llm-d keep serving requests?" },
+    { kind: "activity", text: "Reading the deployment. There are two model replicas, one on each L4 GPU." },
+    { kind: "activity", text: "Define healthy: two Ready replicas, two discovered endpoints, and successful inference through the router." },
+    { kind: "write", text: "Created " + experiment + "/", folder: experiment },
+    { kind: "write", text: "Set the active experiment in .chaos/experiment.json", file: pointer, excerpt: ['{ "directory": "' + experiment + '" }'] },
+    { kind: "write", text: "Wrote spec.md", file: spec, excerpt: ["## Steady state", "SS-002  Two vLLM replicas are Ready.", "SS-004  Router inference returns HTTP 200.", "SS-006  Both endpoints are present."] }
+  ],
+  [
+    command("breakdown",
+      "List the ways the system could fail and predict what you should observe.",
+      "Once the experiment spec is clear and you need concrete hypotheses to test."),
+    { kind: "input", text: "Break this into testable failures. Start with one replica and consider the router too." },
+    { kind: "activity", text: "Read spec.md and the constitution." },
+    { kind: "activity", text: "H-001: after losing one replica, traffic should shift to the survivor. Both endpoints should return during recovery." },
+    { kind: "write", text: "Wrote hypotheses.md", file: hypotheses, excerpt: ["### H-001 · Single replica loss", "Expect the router to shift traffic to the survivor.", "Verify routing and recovery of both endpoints."] }
+  ],
+  [
+    command("clarify",
+      "Resolve open questions about the target, expected behavior, or recovery.",
+      "When a requirement or success criterion is still ambiguous."),
+    { kind: "input", text: "Use a 300-second recovery window for pod loss. Check the repo docs for router behavior." },
+    { kind: "activity", text: "Read docs/04-llm-d.md. Envoy can route to ready replicas if its endpoint picker fails.", select: "docs/04-llm-d.md" },
+    { kind: "write", text: "Updated spec.md with the recovery window.", file: spec, excerpt: ["## Success criteria · H-001", "Once the failed endpoint is dropped:", "  Request success ≥ baseline − 1 point", "  p95 latency ≤ 2× baseline p95", "Restore steady state within 300 seconds."] },
+    { kind: "write", text: "Updated hypotheses.md to test picker loss and whole-router loss separately.", file: hypotheses, excerpt: ["H-003  Whole router pod loss → measure downtime.", "H-036  Endpoint picker loss → verify Envoy fallback."] }
+  ],
+  [
+    command("plan",
+      "Map hypotheses to fault scenarios and define the measures for each test.",
+      "When you’ve agreed on the hypotheses and need to choose how to test them."),
+    { kind: "input", text: "Map H-001 to a Krkn scenario and define how to measure recovery." },
+    { kind: "activity", text: "Check the constitution. Limit the pod scenario to one of the two replicas." },
+    { kind: "write", text: "Wrote plan.md with a baseline and recovery checks.", file: plan, excerpt: ["### H-001 → pod-scenarios", "Target one of two Ready vLLM replicas.", "Compare request success and p95 with baseline.", "Verify that both model endpoints return."] }
+  ],
+  [
+    command("tests",
+      "Turn the plan into a checklist with pre-checks, expected outcomes, and recovery steps.",
+      "When the plan is ready and another engineer needs a test they can review and run."),
+    { kind: "input", text: "Turn the plan into a checklist another engineer can review." },
+    { kind: "write", text: "Added assets/ for load and steady-state checks.", folder: experiment + "/assets" },
+    { file: experiment + "/assets/chaos-load.py", excerpt: ["Record latency and request status for router and direct paths."] },
+    { file: experiment + "/assets/ss-check.sh", excerpt: ["Check replica readiness, routing, endpoints, and GPUs."] },
+    { kind: "write", text: "Wrote tests.md. T007 maps to H-001.", file: tests, excerpt: ["- [ ] T007 [H-001] Single vLLM replica loss.", "Pre: verify steady state and measure baseline.", "Scope: one of two replicas.", "Post: both endpoints return within 300 seconds."] }
+  ],
+  [
+    command("execute",
+      "Check readiness and run one fault test at a time after explicit approval.",
+      "After reviewing the checklist and confirming the target environment is ready."),
+    { kind: "input", text: "Preview T007 for review." },
+    { kind: "activity", text: "Read tests.md and the constitution. T007 would disrupt one of two vLLM replicas in staging.", select: tests },
+    { kind: "activity", text: "Before injection, verify the baseline. Afterward, check router responses and both endpoints." },
+    { kind: "gate", text: "Run T007? (yes / no)\nReplay stops at approval. Zero fault injections." }
+  ]
+];
+
+const initialFiles = [
+  { path: "README.md", excerpt: ["# vllm-demo", "vLLM on NVIDIA L4 GPUs with llm-d routing."] },
+  { path: "deploy/llm-d/modelserver.yaml", excerpt: ["Deployment: qwen-decode", "Replicas: 2"] },
+  { path: "docs/04-llm-d.md", excerpt: ["Envoy asks the endpoint picker where to route.", "Envoy can fall back to ready model servers."] }
+];
+const $ = (id) => document.getElementById(id);
+const osMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const make = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+};
+
+const state = {
+  chapter: 0, step: 0, elapsed: 0, hold: 0, guideLead: 0,
+  playing: false, loop: false, reduced: osMotion.matches,
+  frame: 0, lastTime: null, line: null,
+  files: new Map(), folders: new Set(), open: new Set(), active: null, rows: new Map()
+};
+
+function revealParents(path) {
+  const parts = path.split("/");
+  parts.pop();
+  while (parts.length) {
+    state.open.add(parts.join("/"));
+    parts.pop();
+  }
+}
+
+function applyFiles(event) {
+  if (event.folder) {
+    state.folders.add(event.folder);
+    state.open.add(event.folder);
+    revealParents(event.folder);
+  }
+  if (event.file) {
+    const isEdit = state.files.has(event.file);
+    state.files.set(event.file, { excerpt: event.excerpt });
+    state.active = event.file;
+    revealParents(event.file);
+    return isEdit ? "Edited" : "New";
+  }
+  if (event.select) {
+    state.active = event.select;
+    revealParents(event.select);
+  }
+  return "";
+}
+
+function renderPreview() {
+  const item = state.files.get(state.previewPath);
+  $("file-preview").hidden = !item;
+  if (!item) return;
+  $("preview-name").textContent = state.previewPath.split("/").at(-1) + " · excerpt";
+  $("preview").textContent = item.excerpt.join("\n");
+  $("preview").scrollTop = 0;
+}
+
+function renderTree(changed, change = "", follow = false, animated = false) {
+  const tree = $("tree");
+  const oldFocus = tree.contains(document.activeElement) ? document.activeElement.dataset.path : null;
+  const root = { children: new Map() };
+  for (const path of [...state.folders, ...state.files.keys()]) {
+    let branch = root;
+    let fullPath = "";
+    for (const name of path.split("/")) {
+      fullPath = fullPath ? fullPath + "/" + name : name;
+      if (!branch.children.has(name)) branch.children.set(name, { name, path: fullPath, children: new Map() });
+      branch = branch.children.get(name);
+    }
+  }
+
+  state.rows.clear();
+  function renderBranch(branch) {
+    const list = make("ul");
+    const children = [...branch.children.values()].sort((a, b) => {
+      return Number(state.files.has(a.path)) - Number(state.files.has(b.path)) || a.name.localeCompare(b.name);
+    });
+    for (const child of children) {
+      const item = make("li");
+      const folder = !state.files.has(child.path);
+      const open = folder && state.open.has(child.path);
+      const row = make("button", "tree-row");
+      row.type = "button";
+      row.dataset.path = child.path;
+      row.dataset.active = String(child.path === state.active);
+      const icon = make("span", folder ? "folder-icon" : "file-icon");
+      const indicator = make("span", "indicator", folder ? (open ? "▾" : "▸") : "");
+      icon.setAttribute("aria-hidden", "true");
+      indicator.setAttribute("aria-hidden", "true");
+      row.append(indicator, icon, make("span", "name", child.name));
+      state.rows.set(child.path, row);
+      if (child.path === changed) {
+        if (animated) row.classList.add("flash");
+        if (change) row.dataset.changed = "true";
+        if (change) row.append(make("span", "change", change));
+      }
+      if (folder) {
+        const nested = renderBranch(child);
+        row.setAttribute("aria-expanded", String(open));
+        nested.hidden = !open;
+        row.addEventListener("click", () => {
+          const expanded = nested.hidden;
+          nested.hidden = !expanded;
+          row.setAttribute("aria-expanded", String(expanded));
+          indicator.textContent = expanded ? "▾" : "▸";
+          if (expanded) state.open.add(child.path);
+          else state.open.delete(child.path);
+        });
+        item.append(row, nested);
+      } else {
+        row.setAttribute("aria-pressed", String(child.path === state.previewPath));
+        row.addEventListener("click", () => {
+          const selected = state.rows.get(state.active);
+          if (selected) selected.dataset.active = "false";
+          state.rows.get(state.previewPath)?.setAttribute("aria-pressed", "false");
+          state.active = child.path;
+          state.previewPath = child.path;
+          row.dataset.active = "true";
+          row.setAttribute("aria-pressed", "true");
+          renderPreview();
+        });
+        item.append(row);
+      }
+      list.append(item);
+    }
+    return list;
+  }
+  tree.replaceChildren(renderBranch(root));
+  if (oldFocus) state.rows.get(oldFocus)?.focus({ preventScroll: true });
+  const row = state.rows.get(changed);
+  if (follow && row) {
+    const bounds = tree.getBoundingClientRect();
+    const target = row.getBoundingClientRect();
+    if (target.bottom > bounds.bottom) tree.scrollTop += target.bottom - bounds.bottom + 9;
+    if (target.top < bounds.top) tree.scrollTop -= bounds.top - target.top + 9;
+  }
+}
+
+const current = () => scenes[state.chapter];
+const complete = () => state.step >= current().length;
+
+function refreshControls() {
+  $("play").textContent = state.playing ? "Pause" : complete() && !state.loop ? "Replay" : "Play";
+  $("loop").setAttribute("aria-pressed", String(state.loop));
+  $("position").textContent = String(state.chapter + 1).padStart(2, "0") + " / " + String(scenes.length).padStart(2, "0");
+  $("previous").disabled = state.chapter === 0;
+  $("next").disabled = state.chapter === scenes.length - 1;
+}
+
+function showLine(event, count, animated) {
+  if (!event.text) return;
+  if (!state.line) {
+    state.line = make("div", "line");
+    state.line.dataset.kind = event.kind;
+    if (animated && event.kind !== "command" && event.kind !== "input") state.line.classList.add("enter");
+    $("log").append(state.line);
+  }
+  const visible = event.text.slice(0, count);
+  if (state.line.textContent !== visible) {
+    state.line.textContent = visible;
+    $("terminal").scrollTop = $("terminal").scrollHeight;
+  }
+  state.line.classList.toggle("typing", count < event.text.length);
+}
+
+function commit(event, animated) {
+  if (event.file || event.folder || event.select) {
+    const change = applyFiles(event);
+    renderTree(event.file || event.folder || event.select, change || (event.folder ? "New" : ""), true, animated);
+    if (event.file && event.file === state.previewPath) renderPreview();
+  }
+  state.line = null;
+  state.step++;
+  state.elapsed = 0;
+}
+
+function finishScene() {
+  while (!complete()) {
+    const event = current()[state.step];
+    showLine(event, event.text?.length || 0, false);
+    commit(event, false);
+  }
+}
+
+function showGuide(event) {
+  $("guide-goal").textContent = event.goal;
+  $("guide-use").textContent = event.use;
+  $("guide").hidden = false;
+}
+
+function pause() {
+  cancelAnimationFrame(state.frame);
+  state.playing = false;
+  state.lastTime = null;
+  refreshControls();
+}
+
+function tick(time) {
+  const delta = state.lastTime === null ? 0 : Math.min(48, time - state.lastTime);
+  state.lastTime = time;
+
+  if (!complete()) {
+    const event = current()[state.step];
+    state.elapsed += delta;
+    let elapsed = state.elapsed;
+    if (event.kind === "command") {
+      if (elapsed >= state.guideLead && $("guide").hidden) showGuide(event);
+      elapsed -= state.guideLead + 2900;
+      if (elapsed < 0) {
+        state.frame = requestAnimationFrame(tick);
+        return;
+      }
+    }
+    if (state.reduced) {
+      finishScene();
+      state.frame = requestAnimationFrame(tick);
+      return;
+    }
+    const length = event.text?.length || 0;
+    const typed = event.kind === "command" || event.kind === "input";
+    const duration = typed ? Math.min(1850, length * 24) : 0;
+    const count = duration ? Math.min(length, Math.floor(elapsed * length / duration)) : length;
+    showLine(event, count, true);
+    const dwell = event.kind === "activity" ? 1100 : event.kind === "gate" ? 1400 : 460;
+    if (elapsed >= duration + dwell) commit(event, true);
+  } else {
+    if (!state.loop) {
+      pause();
+      return;
+    }
+    state.hold += delta;
+    const hold = state.reduced ? 6500 : state.chapter === scenes.length - 1 ? 4300 : 2500;
+    if (state.hold >= hold) {
+      go((state.chapter + 1) % scenes.length);
+      return;
+    }
+  }
+  state.frame = requestAnimationFrame(tick);
+}
+
+function play() {
+  if (state.playing) return;
+  if (complete() && !state.loop) {
+    refreshControls();
+    return;
+  }
+  state.playing = true;
+  state.lastTime = null;
+  refreshControls();
+  state.frame = requestAnimationFrame(tick);
+}
+
+function go(index) {
+  if (!scenes[index]) return;
+  pause();
+  state.chapter = index;
+  state.step = 0;
+  state.elapsed = 0;
+  state.hold = 0;
+  state.guideLead = index === 0 ? 900 : 0;
+  state.line = null;
+  state.previewPath = null;
+  state.open = new Set();
+  state.folders = new Set();
+  state.files = new Map(initialFiles.map((file) => [file.path, file]));
+  for (const previous of scenes.slice(0, index)) previous.forEach(applyFiles);
+  state.active = null;
+  state.open.delete("docs");
+  if (index >= 2) state.open.delete(".chaos");
+  if (index >= 6) state.open.delete(experiment + "/assets");
+  $("log").replaceChildren();
+  $("launch").hidden = index !== 0;
+  $("guide").hidden = true;
+  $("terminal").scrollTop = 0;
+  $("tree").scrollTop = 0;
+  renderTree();
+  renderPreview();
+  $("announcement").textContent = "Step " + (index + 1) + " of " + scenes.length + ", " + current()[0].text;
+  play();
+}
+
+$("play").addEventListener("click", () => {
+  if (state.playing) pause();
+  else if (complete() && !state.loop) go(state.chapter);
+  else play();
+});
+$("loop").addEventListener("click", () => {
+  state.loop = !state.loop;
+  state.hold = 0;
+  if (state.loop) play();
+  else if (complete()) pause();
+  refreshControls();
+});
+$("previous").addEventListener("click", () => go(state.chapter - 1));
+$("next").addEventListener("click", () => go(state.chapter + 1));
+$("close-file").addEventListener("click", () => {
+  const row = state.rows.get(state.previewPath);
+  row?.setAttribute("aria-pressed", "false");
+  state.previewPath = null;
+  renderPreview();
+  row?.focus();
+});
+osMotion.addEventListener("change", ({ matches }) => {
+  state.reduced = matches;
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && state.playing) pause();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    go(state.chapter + (event.key === "ArrowRight" ? 1 : -1));
+  } else if (event.code === "Space" && !event.target.closest?.("button, input, [tabindex]")) {
+    event.preventDefault();
+    $("play").click();
+  }
+});
+go(0);
+</script>
+</body>
+</html>
