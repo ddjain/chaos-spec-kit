@@ -35,10 +35,23 @@ Every stage writes a reviewable markdown artifact into `experiments/NNN-slug/` i
 Install with the open [`skills` CLI](https://github.com/vercel-labs/skills) (see the [skills.sh docs](https://www.skills.sh/docs)). It needs Node.js (for `npx`) and installs the seven chaos skills (`chaos-specify`, `chaos-clarify`, `chaos-breakdown`, `chaos-constitution`, `chaos-plan`, `chaos-tests`, `chaos-execute`) for your AI agent:
 
 ```bash
-npx skills add ddjain/chaos-spec-kit
+# from the root of the repo you want to run chaos experiments in
+cd /path/to/your-repo
+
+# install all 7 skills into this repo (project-level, committed with your code)
+npx skills add ddjain/chaos-spec-kit --project --skill '*'
+
+# target a specific agent (e.g. Claude Code)
+npx skills add ddjain/chaos-spec-kit --project --skill '*' --agent claude-code
+
+# or install globally for your user, available in every repo
+npx skills add ddjain/chaos-spec-kit --global --skill '*'
+
+# preview the skills without installing
+npx skills add ddjain/chaos-spec-kit --list
 ```
 
-`ddjain/chaos-spec-kit` is the GitHub `owner/repo` source. Review the skills before installing: skills.sh does not vouch for third-party skills.
+`ddjain/chaos-spec-kit` is the GitHub `owner/repo` source. Project installs are recorded in `skills-lock.json`; commit it so teammates restore the same skills with `npx skills install`. Update later with `npx skills update`, remove with `npx skills remove`. Review the skills before installing: skills.sh does not vouch for third-party skills.
 
 ### Option 2: manual
 
