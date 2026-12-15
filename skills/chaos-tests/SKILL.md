@@ -84,13 +84,33 @@ experiment: {{ experiment }}
 3. Observe [what to watch, with commands]
 4. Verify recovery (Post below)
 
+## Sweep
+[Include for every hypothesis with a plan Sweep; otherwise write "n/a - binary fault". Copy from plan.md, invent nothing:]
+- **Dimension / flag**: [e.g. latency -> `--<flag>` from plan]
+- **Env var**: `CHAOS_SWEEP_<DIM>` (comma-separated, ascending; env > default). **Default points**: [list]
+- **Per-point run**: each point is a separate serial injection with its own Pre, Run, Post, and approval; the Run block below uses `$POINT`
+- **DEGRADED**: [threshold from plan] | **BROKEN**: [criterion from plan]
+- **Stop rule**: stop at first BROKEN point, record it as the break point, ask before continuing
+- **Cap**: [highest allowed point from the plan's constitution check]
+
+## SLO monitoring
+[Include when plan.md `## SLO Monitoring` is enabled; otherwise write "n/a - SLO monitoring declined". Copy from plan.md, invent nothing:]
+- **SLOs**: | SLO-ID | PromQL | baseline | warning (DEGRADED) | critical (BROKEN) | weight | for this hypothesis
+- **Prometheus**: [endpoint + auth method from plan]
+- **krkn flags + profile files**: [alert/metrics flags and `slo/alerts.yaml`, `slo/metrics.yaml` from plan; file-type parameters follow the mount/encode rules below]
+- **Resilience score**: [formula and target from plan]; computed per run (per sweep point for sweeps)
+
 ## Pre
-[SS commands; expected values]
+[SS commands; expected values. When SLO monitoring is enabled also: Prometheus reachable, and an instant query per SLO with its baseline value from plan.md]
 
 ## Run (krknctl)
+For sweep tests run once per point (`POINT` = next value of the effective sweep list); for binary faults use the fixed value.
+
 ```bash
+POINT=<value>
 krknctl run <scenario-tag> \
-  --<flag> <value> \
+  --<flag> "$POINT" \
+  <SLO flags from plan.md when SLO monitoring is enabled> \
   --kubeconfig ~/.kube/config
 ```
 
@@ -129,6 +149,8 @@ Report: experiment directory, test count by phase, per-hypothesis mapping (T00n 
 - [ ] Every test spec.md has all sections: what it is, what it does, blast radius, prerequisites, steps to reproduce, Pre/Run/Post, expected result
 - [ ] Every test has Pre / Run / Post blocks and an expected exit code
 - [ ] Tests are ordered pre-flight -> hypotheses (priority order) -> wrap-up
+- [ ] Every graded-intensity test has a `## Sweep` section (env var, default points, DEGRADED/BROKEN, stop rule, cap) copied from plan.md, and its Run block uses `$POINT`
+- [ ] Every test with enabled SLO monitoring has an `## SLO monitoring` section (queries, thresholds, weights, krkn flags + profile files, score formula) copied from plan.md, and its Run block carries the plan's SLO flags
 - [ ] Every command comes verbatim from plan.md's grounded metadata (nothing invented)
 - [ ] Docker fallback included only where the env-var mapping was fetched; omission noted otherwise
 - [ ] All checkboxes start unchecked; tests.md links every Phase-2 test to its spec.md

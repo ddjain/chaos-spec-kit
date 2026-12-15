@@ -88,7 +88,49 @@ experiment: {{ experiment }}
    - **Injection reality**: verify the injected action actually causes the hypothesized fault (e.g. the time-scenarios pod branch execs `date --date ...` - display-only, no `--set` - so no real clock skew occurs). If the injection is vacuous, say so in the plan and mark the test as a tooling exercise, or reject the hypothesis for "no real krkn support for this fault".
    - **Verify commands**: any oc/kubectl verification command must be checked against actual output columns/format (e.g. `oc get co` columns are NAME VERSION AVAILABLE PROGRESSING DEGRADED - the AVAILABLE check is `$3`, not `$2`).
 6. **Fill per-hypothesis parameters** using the ask-before-generate classification: required-and-missing -> MUST ask (grouped, once, before writing the plan); optional-but-important (blast radius, counts, durations) -> ask; safe defaults -> use silently and record their source.
-7. Write `experiments/NNN-slug/plan.md`:
+7. **SLO grounding and monitoring.** Read `hypotheses.md` `## SLO Monitoring` (recorded by chaos-breakdown: `enabled` | `declined` | `undecided`). If the section is missing or `undecided`, ask now, once, using the same questions as chaos-breakdown (monitor SLOs and compute resilience scores? yes / no / not sure). `declined` -> record `SLO monitoring: declined` in the plan, skip this step, and anchor sweeps on SS thresholds and component timeouts only. Otherwise:
+   - **Find Prometheus.** On OpenShift: `oc -n openshift-monitoring get route prometheus-k8s -o jsonpath='{.spec.host}'` plus token `oc whoami -t` (or `oc create token` / a service account if the user prefers); check `https://<host>/api/v1/status/buildinfo`. If it cannot be reached or there is no cluster access, mark every SLO query `unverified - confirm on cluster` and say so in the plan; NEVER fabricate metric names or baselines.
+   - **Discover what is available**, not what is assumed: `/api/v1/targets` (is the component's job scraped and `up`?), `/api/v1/label/__name__/values` filtered by component prefix (e.g. `etcd_`, `apiserver_`, `haproxy_`, `ovnkube_`, `kube_pod_`, `container_`), and `/api/v1/metadata?metric=<name>` for type/help. Every candidate PromQL MUST be run as an instant query: empty result -> reject or fix; non-empty -> record the baseline value.
+   - **Starter candidates** (verify each against live Prometheus before use; they are NOT guaranteed present):
+
+     | Component | Indicator | Candidate PromQL |
+     |---|---|---|
+     | etcd | has leader | `min(etcd_server_has_leader)` |
+     | etcd | WAL fsync p99 | `histogram_quantile(0.99, sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))` |
+     | etcd | leader churn | `increase(etcd_server_leader_changes_seen_total[10m])` |
+     | kube-apiserver | error ratio | `sum(rate(apiserver_request_total{code=~"5.."}[5m])) / sum(rate(apiserver_request_total[5m]))` |
+     | kube-apiserver | request p99 (non-watch) | `histogram_quantile(0.99, sum by (le) (rate(apiserver_request_duration_seconds_bucket{verb!~"WATCH\|CONNECT"}[5m])))` |
+     | any workload | ready replicas | `kube_deployment_status_replicas_available{namespace="<ns>"}` |
+     | any workload | restarts | `increase(kube_pod_container_status_restarts_total{namespace="<ns>"}[10m])` |
+     | any workload | CPU / memory saturation | `rate(container_cpu_usage_seconds_total{namespace="<ns>"}[5m])`, `container_memory_working_set_bytes{namespace="<ns>"}` |
+     | ingress | 5xx ratio | `sum(rate(haproxy_backend_http_responses_total{code="5xx"}[5m])) / sum(rate(haproxy_backend_http_responses_total[5m]))` |
+
+   - **Guide the user when unsure** (one grouped batch, each question with a recommended default): what does a consumer of this component notice first (availability, latency, errors, freshness)? What degradation is acceptable DURING the fault and for how long? What error rate / p99 is the budget? What is the recovery objective? Then propose 3-5 SLOs from the discovered metrics with thresholds derived from the measured baseline (e.g. warning = 2x baseline or the stated budget, critical = the user's SLO target) and let the user accept or edit. Prefer few, meaningful SLOs (availability, latency, errors, saturation, recovery time) over many.
+   - **Resilience score** (define in the plan so it is deterministic): per SLO `met = 1`, `warning only = 0.5`, `breached = 0`; score = `100 * sum(weight_i * met_i) / sum(weight_i)`, weights default 3 for availability/correctness SLOs and 1 otherwise (user-overridable). Also record a target score (default 80, ask). Per-point scores feed the sweep: DEGRADED = a warning threshold crossed, BROKEN = a critical SLO breached.
+   - **Wire it into krkn.** Generate `experiments/NNN-slug/slo/alerts.yaml` (krkn alert profile: one entry per SLO with `expr`, `description`, `severity` - `warning` for the DEGRADED threshold, `critical` for BROKEN; a critical alert firing makes krkn exit 2) and `experiments/NNN-slug/slo/metrics.yaml` (metrics profile of the same queries so values are captured over the run). Check both file formats against upstream krkn (`config/alerts.yaml`, `config/metrics-aggregated.yaml` at `https://github.com/krkn-chaos/krkn`). Take the exact flag names (`--enable-alerts`, `--capture-metrics`, and the flags that point at the profile files) from `krknctl run <tag> --help` / `krknctl describe`; do not assume them. Profile paths are file-type parameters (mount/encode rules in chaos-tests). SLOs krkn cannot express are still evaluated by chaos-execute through the Prometheus HTTP API.
+8. **Sweep design (degradation and break points).** For every hypothesis whose failure has a graded intensity, do NOT plan a single fixed-value injection - plan a **sweep**: an ascending series of realistic intensity points that finds where the application starts to degrade and where it breaks, and records the first point at which each bug appears. A fixed value only answers "does it survive X"; a sweep answers "at what X does it stop surviving, and how does it fail on the way".
+   - **Sweepable dimensions** (apply every one that fits the component; skip with a stated reason, never silently):
+
+     | Dimension | Scenario tag | Default sweep points (ascending) | Env var |
+     |---|---|---|---|
+     | Network latency | `network-chaos`, `pod-network-chaos` | 50, 100, 250, 500, 1000, 2000 ms | `CHAOS_SWEEP_LATENCY_MS` |
+     | Packet loss | `network-chaos`, `pod-network-chaos` | 1, 2, 5, 10, 20, 40 % | `CHAOS_SWEEP_PACKET_LOSS_PCT` |
+     | Bandwidth cap (descending severity) | `network-chaos`, `pod-network-chaos` | 100, 50, 10, 1, 0.5 Mbit | `CHAOS_SWEEP_BANDWIDTH_MBIT` |
+     | CPU hog | `node-cpu-hog` | 25, 50, 75, 90, 100 % load | `CHAOS_SWEEP_CPU_PCT` |
+     | Memory hog | `node-memory-hog` | 25, 50, 75, 90 % of memory | `CHAOS_SWEEP_MEMORY_PCT` |
+     | I/O hog | `node-io-hog` | 1, 2, 4, 8 workers / increasing write size | `CHAOS_SWEEP_IO_WORKERS` |
+     | Storage fill | `pvc-scenarios` | 50, 70, 85, 95 % | `CHAOS_SWEEP_PVC_FILL_PCT` |
+     | Fault duration | any timed scenario | 15, 30, 60, 120, 300 s | `CHAOS_SWEEP_DURATION_S` |
+     | Disruption count / intensity (pods killed, SYN-flood rate, clock skew) | `pod-scenarios`, `syn-flood`, `time-scenarios` | derive from replica math / spec; ascending | `CHAOS_SWEEP_<DIM>` |
+
+     Also consider combined sweeps (e.g. latency x packet loss) as P3 only - serial, one axis varied at a time unless the user asks otherwise.
+   - **Realistic points, not arbitrary ones.** Anchor the points on the system under test: include at least one point clearly below any known timeout/SLO (expected clean), points bracketing it (expected degraded - slower, retries, leader re-elections, alerts), and at least one beyond it (expected break). Take anchors from `spec.md` SS thresholds, component timeouts discovered live (e.g. etcd heartbeat/election timeouts, probe `timeoutSeconds`, client timeouts), and the catalog. The defaults in the table above are starting points only - adjust and record the rationale per hypothesis.
+   - **Ground each dimension in metadata.** The krkn flag that carries the value MUST come from `krknctl describe` / Quay `input_fields` (step 5); validate each sweep point against the flag's `type` and `allowed_values`. If the scenario has no knob for a dimension, mark it `not sweepable - no krkn flag` rather than inventing one.
+   - **Env-driven values.** Sweep points are overridable per environment (dev vs staging vs prod-like) through the env var in the table: a comma-separated ascending list, e.g. `CHAOS_SWEEP_LATENCY_MS=100,500,1500`. Precedence: env var > plan default. Optional `CHAOS_SWEEP_MAX_<DIM>` caps the highest point. The plan records the default list, its rationale, and the env var name; chaos-execute resolves the effective list at run time and shows it before the first injection.
+   - **Safety bounds.** Every sweep point is a separate injection and MUST pass the constitution check (blast radius, serial execution, approval gate, forbidden actions) on its own, including the HIGHEST point. Drop or cap any point that would violate a principle (e.g. 100 % loss on the only etcd network path) and record the cap. Each point must have its own recovery verification before the next point runs.
+   - **Stop rule.** Default: stop ascending at the first BREAK point (steady state not held during, or not recovered within the window), record it as the break point, and ask the user before going further. Define per hypothesis what counts as DEGRADED (SS held but a latency/error/recovery metric crossed its warning threshold) versus BROKEN (SS violated or no recovery). When SLO monitoring is enabled, DEGRADED = an SLO warning threshold crossed and BROKEN = a critical SLO breached, and the sweep points are anchored on those SLO thresholds.
+9. Write `experiments/NNN-slug/plan.md`:
+
 
 ```markdown
 # Chaos Test Plan: [TITLE]
@@ -101,6 +143,9 @@ experiment: {{ experiment }}
 - Cluster access: [oc logged in as ... | none - catalog values marked unverified]
 - Execution engine: krknctl (primary), krkn-hub docker (fallback)
 
+## SLO Monitoring
+[`declined` | table: | SLO-ID | indicator | PromQL | baseline | warning (DEGRADED) | critical (BROKEN) | weight | hypotheses | verified (live | unverified) |; Prometheus endpoint + auth method; krkn flags and profile files (`slo/alerts.yaml`, `slo/metrics.yaml`) with source; resilience score formula and target]
+
 ## Scenario Mapping
 | Hypothesis | Scenario tag | Why | Metadata source |
 |---|---|---|---|
@@ -110,6 +155,8 @@ experiment: {{ experiment }}
 ### H-001 -> pod-scenarios
 - **Target resolution**: [catalog row | live oc output]
 - **Parameters**: | flag | value | source (user / krknctl default / catalog) |
+- **Sweep** (omit only with a stated reason): | dimension | krkn flag | env var | default points | effective-points rule | anchor (SLO / timeout the points bracket) | DEGRADED threshold | BROKEN criterion | highest-point blast-radius check |
+- **SLOs**: [SLO-IDs evaluated for this hypothesis | n/a]
 - **Blast radius check**: [math vs constitution principle I]
 - **Recovery verification**: [commands + window]
 - **Abort condition**: [what stops the experiment]
@@ -125,6 +172,8 @@ Report: experiment directory, Constitution Check result, per-hypothesis scenario
 - [ ] Every surviving hypothesis has a scenario tag grounded in fetched metadata
 - [ ] Every parameter has a source (user / krknctl default / catalog) - nothing guessed
 - [ ] Blast-radius check per hypothesis (math vs constitution principle I)
+- [ ] Every graded-intensity hypothesis has a sweep (latency, packet loss, hog, etc. as applicable) with realistic points anchored on SLOs/timeouts, an env var override, DEGRADED/BROKEN criteria, and the highest point constitution-checked
+- [ ] SLO decision recorded (enabled / declined); when enabled: each SLO query verified on live Prometheus (or marked unverified) with baseline, warning/critical thresholds and weight, `slo/alerts.yaml` + `slo/metrics.yaml` generated, flags grounded in krknctl metadata, resilience score formula and target set
 - [ ] Recovery verification commands + window per hypothesis
 - [ ] Catalog-derived targets marked `unverified - confirm on cluster` when no cluster access
 

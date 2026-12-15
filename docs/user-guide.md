@@ -131,6 +131,19 @@ Gate first: every hypothesis is checked against the constitution; a violation er
 
 Every parameter carries a source (user / krknctl default / manifest / catalog). Flag names are never guessed — they come from live metadata (`krknctl describe`, or the Quay manifest's `krknctl.input_fields` labels when krknctl is absent). If you have no cluster access, targets are marked `unverified — confirm on cluster` and confirmed at execution pre-flight instead.
 
+**Sweeps.** Graded faults (network latency, packet loss, bandwidth, cpu/memory/io hog, storage fill, fault duration) are planned as an ascending sweep, not a single value, to find where the app degrades and where it breaks. Points are anchored on your SLOs/timeouts and overridable per environment:
+
+```bash
+CHAOS_SWEEP_LATENCY_MS=100,500,1500 \
+CHAOS_SWEEP_PACKET_LOSS_PCT=2,5,10 \
+CHAOS_SWEEP_CPU_PCT=50,90 \
+chaos-execute
+```
+
+Each point is a separate serial injection with its own approval and recovery check. The sweep stops at the first BROKEN point; `summary.md` reports last good, first degraded, and break point, and each bug records the point where it first appeared.
+
+**SLOs and resilience score.** During breakdown/plan the agent asks whether you want SLO monitoring and a resilience score. If you say yes but are not sure what to measure, it looks at the components under test, checks what Prometheus actually exposes, and walks you through a few questions (what do consumers notice first, how much degradation is acceptable, what is the error/latency budget, how fast must it recover) before proposing 3-5 SLOs with thresholds taken from the measured baseline. Every query is verified against live Prometheus. The SLOs become a krkn alert profile and metrics profile (`slo/alerts.yaml`, `slo/metrics.yaml`) passed to `krknctl run`, and warning/critical thresholds define DEGRADED/BROKEN for sweeps. `chaos-execute` evaluates each SLO directly through the Prometheus API and reports a score from 0 to 100 per run and per sweep point.
+
 ### 5. Compile the executable checklist — chaos-tests
 
 ```text
