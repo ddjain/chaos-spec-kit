@@ -6,6 +6,10 @@ Modeled on GitHub's [spec-kit](https://github.com/github/spec-kit) (markdown pro
 
 New here? Walk through your first experiment in the **[User Guide](docs/user-guide.md)** — every stage, with real sample content from the worked example.
 
+![chaos-spec-kit flow: constitution → specify → breakdown → plan → tests → execute](assets/chaos-flow.gif)
+
+*Replay of the full flow on a sample vLLM + llm-d resilience experiment. Interactive version: [`index.html`](index.html).*
+
 ## Workflow
 
 ```mermaid
@@ -26,12 +30,29 @@ Every stage writes a reviewable markdown artifact into `experiments/NNN-slug/` i
 
 ## Install
 
+### Option 1: skills CLI (recommended)
+
+Install with the open [`skills` CLI](https://github.com/vercel-labs/skills) (see the [skills.sh docs](https://www.skills.sh/docs)). It needs Node.js (for `npx`) and installs the seven chaos skills (`chaos-specify`, `chaos-clarify`, `chaos-breakdown`, `chaos-constitution`, `chaos-plan`, `chaos-tests`, `chaos-execute`) for your AI agent:
+
 ```bash
-# via the skills CLI
-npx skills add <repo-url>
-# or manually: copy the seven skills into your Claude Code skills directory
-cp -r skills/* .claude/skills/
+npx skills add ddjain/chaos-spec-kit
 ```
+
+`ddjain/chaos-spec-kit` is the GitHub `owner/repo` source. Review the skills before installing: skills.sh does not vouch for third-party skills.
+
+### Option 2: manual
+
+```bash
+git clone https://github.com/ddjain/chaos-spec-kit.git
+# project-level (Claude Code)
+mkdir -p .claude/skills && cp -r chaos-spec-kit/skills/* .claude/skills/
+# or user-level, available in every project
+mkdir -p ~/.claude/skills && cp -r chaos-spec-kit/skills/* ~/.claude/skills/
+```
+
+### Verify
+
+Start your agent in a repo that targets an OpenShift/Kubernetes cluster and run `chaos-specify` with a problem statement (see Quickstart). You also need `oc` (or `kubectl`) and [`krknctl`](https://github.com/krkn-chaos/krknctl) (docker is the fallback) on your PATH.
 
 ## Quickstart
 
